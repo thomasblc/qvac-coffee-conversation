@@ -35,6 +35,7 @@ export class CoffeeAgent {
   private sessionId: string
   private callbacks: AgentCallbacks
   private language: SupportedLanguage
+  private menuText = ""   // the real menu, injected at start (fetched live, never hardcoded)
 
   constructor(config: Partial<AgentConfig> = {}) {
     this.config = { ...DEFAULT_AGENT_CONFIG, ...config }
@@ -61,7 +62,7 @@ export class CoffeeAgent {
     // Add system message with language support (+ directive so the LLM answers natively)
     this.messages.push({
       role: "system",
-      content: generateSystemPrompt(this.language) + languageDirective(this.language),
+      content: this.buildSystemMessage(),
       timestamp: new Date().toISOString(),
     })
 
@@ -229,13 +230,33 @@ export class CoffeeAgent {
     this.state = createInitialState(this.config.maxTurns, this.config.defaultCurrency)
     this.messages = [{
       role: "system",
-      content: generateSystemPrompt(this.language) + languageDirective(this.language),
+      content: this.buildSystemMessage(),
       timestamp: new Date().toISOString(),
     }]
     this.sessionId = `session-${Date.now()}`
     if (this.verbose) {
       console.log("🔄 Agent reset")
     }
+  }
+
+  /** The full system prompt: base prompt + the live menu + the reply-language directive. */
+  private buildSystemMessage(): string {
+    return generateSystemPrompt(this.language) + this.menuText + languageDirective(this.language)
+  }
+
+  private rebuildSystemMessage(): void {
+    if (this.messages.length > 0 && this.messages[0].role === "system") {
+      this.messages[0].content = this.buildSystemMessage()
+    }
+  }
+
+  /**
+   * Inject the REAL menu into the system prompt (fetched live at start, never hardcoded), so the
+   * agent knows exactly what exists and instantly says "we don't have tea" instead of pretending.
+   */
+  setMenu(menuText: string): void {
+    this.menuText = menuText || ""
+    this.rebuildSystemMessage()
   }
 
   /**
@@ -246,9 +267,7 @@ export class CoffeeAgent {
   setResponseLanguage(language: SupportedLanguage): void {
     if (language === this.language) return
     this.language = language
-    if (this.messages.length > 0 && this.messages[0].role === "system") {
-      this.messages[0].content = generateSystemPrompt(this.language) + languageDirective(this.language)
-    }
+    this.rebuildSystemMessage()
     if (this.verbose) console.log(`🌐 Response language set to: ${language}`)
   }
 

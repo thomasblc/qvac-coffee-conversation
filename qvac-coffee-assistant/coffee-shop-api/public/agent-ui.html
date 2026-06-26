@@ -139,6 +139,7 @@
                 <line x1="8" y1="23" x2="16" y2="23"/>
               </svg>
             </button>
+            <div class="mic-hint" id="micHint"></div>
           </div>
 
           <!-- Kept hidden for JS compatibility (voice-only conversation) -->
@@ -224,6 +225,8 @@
           stopFillerAudio();
           clearConversation();
           clearOrderDetails();
+          currentLang = 'en';        // new chat: forget the previous chat's detected language
+          renderSuggestions();
           if (data.state) updateState(data.state);
           break;
           
@@ -942,6 +945,25 @@
     // while you tap the mic button - no continuous VAD, no barge-in, immune to room/background noise.
     let pttMode = localStorage.getItem('coffee.pttMode') === '1';
 
+    // Single source of truth for the mic button's visual state + the label under it.
+    // Color-coded per voice-UI best practice: gray = mic closed, teal pulse = listening (open),
+    // red pulse = actively recording. The label tells the user exactly what's happening.
+    const MIC_HINTS = {
+      'listening':     'Listening… speak anytime',
+      'recording':     'Listening…',
+      'ptt-ready':     'Tap to talk',
+      'ptt-recording': 'Recording… tap to send',
+      'muted':         'Mic off. Tap to talk',
+    };
+    const setMicState = (state) => {
+      const dock = document.querySelector('.mic-dock');
+      const btn = document.getElementById('voiceBtn');
+      const hint = document.getElementById('micHint');
+      if (dock) dock.className = 'mic-dock mic-' + state;   // drives both the button + the label via CSS
+      if (hint) hint.textContent = MIC_HINTS[state] || '';
+      if (btn) btn.title = MIC_HINTS[state] || '';
+    };
+
     const f32ToBase64 = (f32) => {
       const buf = new ArrayBuffer(f32.length * 4);
       const view = new DataView(buf);
@@ -1049,14 +1071,14 @@
         if (preroll.length > PREROLL_FRAMES) preroll.shift();
 
         if (!speaking) {
-          if (rms > START_THR) { speaking = true; silence = 0; voiced = preroll.slice(); if (voiceBtn) voiceBtn.classList.add('recording'); }
+          if (rms > START_THR) { speaking = true; silence = 0; voiced = preroll.slice(); setMicState('recording'); }
         } else {
           voiced.push(new Float32Array(data));
           if (rms < END_THR) silence++; else silence = 0;
           if (silence >= END_SILENCE_FRAMES || voiced.length >= MAX_FRAMES) {
             const frames = voiced;
             speaking = false; silence = 0; voiced = [];
-            if (voiceBtn) voiceBtn.classList.remove('recording');
+            setMicState('listening');
             if (frames.length >= MIN_FRAMES) sendUtterance(frames);
           }
         }
@@ -1069,20 +1091,17 @@
       window.__pttToggle = () => {
         if (pttRecording) {
           pttRecording = false;
-          if (voiceBtn) voiceBtn.classList.remove('recording');
+          setMicState('ptt-ready');
           const frames = voiced; voiced = [];
           if (frames.length >= MIN_FRAMES) sendUtterance(frames);
         } else {
           // Starting to talk cuts the agent off if it is mid-reply.
           if (window.__agentPlaying && typeof stopCurrentAudio === 'function') { stopCurrentAudio(); window.__agentPlaying = false; }
           pttRecording = true; voiced = [];
-          if (voiceBtn) voiceBtn.classList.add('recording');
+          setMicState('ptt-recording');
         }
       };
-      if (voiceBtn) {
-        if (pttMode) { voiceBtn.classList.remove('listening'); voiceBtn.title = 'Tap to talk, tap again to send'; }
-        else { voiceBtn.classList.add('listening'); voiceBtn.title = 'Listening - tap to mute'; }
-      }
+      setMicState(pttMode ? 'ptt-ready' : 'listening');
     };
 
     const stopConvListening = () => {
@@ -1090,8 +1109,7 @@
       if (convProc) { convProc.disconnect(); convProc = null; }
       if (convStream) { convStream.getTracks().forEach((t) => t.stop()); convStream = null; }
       if (convCtx) { convCtx.close().catch(() => {}); convCtx = null; }
-      const voiceBtn = document.getElementById('voiceBtn');
-      if (voiceBtn) { voiceBtn.classList.remove('listening', 'recording'); voiceBtn.title = 'Tap to start listening'; }
+      setMicState('muted');
     };
 
     const setupVoiceInput = () => {
@@ -1111,11 +1129,8 @@
 
     // Reflect the current input mode on the mic button (called on toggle + after the mic opens).
     const applyInputModeUI = () => {
-      const voiceBtn = document.getElementById('voiceBtn');
-      if (!voiceBtn || !convListening) return;
-      voiceBtn.classList.remove('recording');
-      if (pttMode) { voiceBtn.classList.remove('listening'); voiceBtn.title = 'Tap to talk, tap again to send'; }
-      else { voiceBtn.classList.add('listening'); voiceBtn.title = 'Listening - tap to mute'; }
+      if (!convListening) return;
+      setMicState(pttMode ? 'ptt-ready' : 'listening');
     };
 
     // Settings popup (gear): the Push-to-talk toggle (persists across chats via localStorage).

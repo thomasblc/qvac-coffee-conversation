@@ -470,25 +470,44 @@ export const statePatchAndCheckTool: Tool = {
     context.updateState(patch)
     let newState = context.getState()
 
-    // Validate options against the drink's availableOptions NOW (not at order creation):
-    // e.g. chocolate is not available on an americano. Drop any option the drink doesn't allow
-    // and report it so the agent tells the user immediately instead of failing later at payment.
+    // Validate against the REAL menu NOW (not at order-creation) so the agent corrects the customer
+    // immediately instead of accepting a phantom drink (e.g. "Nespresso", or "espresso" which is not
+    // on this menu) and failing later at payment.
+    let invalidDrink: string | null = null
     let rejectedOptions: string[] = []
     let allowedOptions: string[] = []
-    const opts = newState.order?.options || []
-    if (newState.order?.drink && opts.length > 0) {
+    if (newState.order?.drink) {
       try {
         const menuResp = await fetch(`${context.coffeeShopApiUrl}/api/menu`)
-        const menuData = await menuResp.json() as { success: boolean; data?: { drinks: Array<{ id: string; availableOptions?: string[] }> } }
-        const drink = menuData?.data?.drinks?.find(d => d.id?.toLowerCase() === String(newState.order.drink).toLowerCase())
-        if (drink && Array.isArray(drink.availableOptions)) {
-          allowedOptions = drink.availableOptions
-          const allowed = new Set(drink.availableOptions.map(o => o.toLowerCase()))
-          const valid = opts.filter(o => allowed.has(String(o).toLowerCase()))
-          rejectedOptions = opts.filter(o => !allowed.has(String(o).toLowerCase()))
-          if (rejectedOptions.length > 0) {
-            context.updateState({ order: { options: valid } })   // strip the unavailable options
-            newState = context.getState()
+        const menuData = await menuResp.json() as { success: boolean; data?: { drinks: Array<{ id: string; name?: string; aliases?: string[]; availableOptions?: string[] }> } }
+        const drinks = menuData?.data?.drinks || []
+        // Normalize (lowercase, strip accents + non-alphanumerics) so "café latte" == "latte".
+        const norm = (s: any) => String(s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]/g, "")
+        const want = norm(newState.order.drink)
+        const drink = drinks.find(d =>
+          norm(d.id) === want ||
+          (d.name && norm(d.name) === want) ||
+          (Array.isArray(d.aliases) && d.aliases.some(a => norm(a) === want))
+        )
+        if (!drink) {
+          // Drink is NOT on the menu -> remove it so we never quote/charge a phantom item.
+          invalidDrink = newState.order.drink
+          context.updateState({ order: { drink: "" } })
+          newState = context.getState()
+        } else {
+          // Canonicalize to the menu id so the quote resolves cleanly.
+          if (norm(drink.id) !== want) { context.updateState({ order: { drink: drink.id } }); newState = context.getState() }
+          // Validate options against THIS drink's availableOptions (e.g. no chocolate on an americano).
+          const opts = newState.order?.options || []
+          if (opts.length > 0 && Array.isArray(drink.availableOptions)) {
+            allowedOptions = drink.availableOptions
+            const allowed = new Set(drink.availableOptions.map(o => o.toLowerCase()))
+            const valid = opts.filter(o => allowed.has(String(o).toLowerCase()))
+            rejectedOptions = opts.filter(o => !allowed.has(String(o).toLowerCase()))
+            if (rejectedOptions.length > 0) {
+              context.updateState({ order: { options: valid } })   // strip the unavailable options
+              newState = context.getState()
+            }
           }
         }
       } catch { /* menu unreachable -> skip; the order-create guard still catches it */ }
@@ -503,6 +522,10 @@ export const statePatchAndCheckTool: Tool = {
         count: missing.length,
         stage: newState.stage,
         ready_for_confirmation: missing.length === 0,
+        ...(invalidDrink ? {
+          invalid_drink: invalidDrink,
+          note: `"${invalidDrink}" is NOT on our menu, so it was NOT added to the order. Tell the customer it is not available, then call shop.menu to show what we actually have (or ask them to pick a listed drink). Do NOT keep it in the order, do NOT invent a price, and do NOT proceed to payment.`,
+        } : {}),
         ...(rejectedOptions.length > 0 ? {
           rejected_options: rejectedOptions,
           allowed_options_for_drink: allowedOptions,

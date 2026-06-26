@@ -1457,3 +1457,52 @@ body {
 .settings-label { display: flex; flex-direction: column; color: #fff; font-size: 0.9rem; font-weight: 500; }
 .settings-label small { color: var(--text-muted); font-size: 0.72rem; margin-top: 3px; font-weight: 400; line-height: 1.35; }
 .settings-row input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent-primary); cursor: pointer; flex: 0 0 auto; }
+
+/* ============================================================================
+   Mic button states (voice-UI best practice: gray = mic closed, teal pulse =
+   listening/open, red pulse = actively recording) + a text label under the icon.
+   ============================================================================ */
+.mic-dock { flex-direction: column; gap: 12px; }
+.mic-hint {
+  font-size: 13px; font-weight: 500; letter-spacing: .01em;
+  color: var(--text-muted); min-height: 16px; text-align: center;
+  transition: color .2s ease;
+}
+
+/* base (before listening starts) */
+.mic-dock .voice-button {
+  border: 2px solid var(--border-color); color: var(--text-muted); background: transparent;
+  transition: border-color .2s, color .2s, background .2s, box-shadow .2s, transform .15s;
+}
+
+/* LISTENING - conversation, mic OPEN, waiting (teal, gentle pulse) */
+.mic-dock.mic-listening .voice-button { border-color: var(--accent-primary); color: var(--accent-primary); animation: micPulseTeal 2s ease-out infinite; }
+.mic-dock.mic-listening .mic-hint { color: var(--accent-primary); }
+
+/* RECORDING - conversation, capturing your speech (teal, stronger + scale) */
+.mic-dock.mic-recording .voice-button { border-color: var(--accent-primary); color: var(--accent-primary); background: var(--accent-subtle); transform: scale(1.06); animation: micPulseTeal 1s ease-out infinite; }
+.mic-dock.mic-recording .mic-hint { color: var(--accent-primary); }
+
+/* PTT READY - mic CLOSED, waiting for a tap. Teal outline, NO pulse (clearly not live) */
+.mic-dock.mic-ptt-ready .voice-button { border-color: var(--accent-primary); color: var(--accent-primary); animation: none; }
+.mic-dock.mic-ptt-ready .voice-button:hover { background: var(--accent-subtle); transform: scale(1.04); }
+.mic-dock.mic-ptt-ready .mic-hint { color: var(--accent-primary); }
+
+/* PTT RECORDING - RED, unmistakable "we are capturing now" */
+.mic-dock.mic-ptt-recording .voice-button { border-color: #ff5f57; color: #ff5f57; background: rgba(255,95,87,.14); transform: scale(1.06); animation: micPulseRed 1s ease-out infinite; }
+.mic-dock.mic-ptt-recording .mic-hint { color: #ff7a73; }
+
+/* MUTED / off - gray, dim, no pulse */
+.mic-dock.mic-muted .voice-button { border-color: var(--border-color); color: var(--text-muted); opacity: .55; animation: none; }
+.mic-dock.mic-muted .mic-hint { color: var(--text-muted); }
+
+@keyframes micPulseTeal {
+  0%   { box-shadow: 0 0 0 0 rgba(22,227,193,.45); }
+  70%  { box-shadow: 0 0 0 16px rgba(22,227,193,0); }
+  100% { box-shadow: 0 0 0 0 rgba(22,227,193,0); }
+}
+@keyframes micPulseRed {
+  0%   { box-shadow: 0 0 0 0 rgba(255,95,87,.5); }
+  70%  { box-shadow: 0 0 0 16px rgba(255,95,87,0); }
+  100% { box-shadow: 0 0 0 0 rgba(255,95,87,0); }
+}

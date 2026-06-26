@@ -873,6 +873,31 @@ const handleGetConfig = (client: ClientState) => {
   })
 }
 
+// Fetch the live menu and format it as a compact prompt section. NEVER hardcoded - a menu edit in
+// coffee-shop-api/data is reflected automatically (after the next server start). Returns "" if the
+// shop API is unreachable (the agent then relies on the per-tool menu validation as a backstop).
+const fetchMenuText = async (apiUrl: string): Promise<string> => {
+  try {
+    const resp = await fetch(`${apiUrl}/api/menu`)
+    const data = await resp.json() as { data?: { drinks?: Array<{ name: string; category?: string; price?: number }>; options?: Array<{ name: string; price?: number }> } }
+    const drinks = data?.data?.drinks || []
+    const options = data?.data?.options || []
+    if (drinks.length === 0) return ""
+    const isCold = (c?: string) => { const x = (c || "").toLowerCase(); return x === "cold" || x === "iced" }
+    const hot = drinks.filter(d => !isCold(d.category))
+    const cold = drinks.filter(d => isCold(d.category))
+    const fmt = (arr: Array<{ name: string; price?: number }>) => arr.map(d => `${d.name} (${Math.round(Number(d.price) || 0)} sats)`).join(", ")
+    let s = "\n\n## OUR ACTUAL MENU (the ONLY items we sell - nothing else exists)\n"
+    if (hot.length) s += `Hot drinks: ${fmt(hot)}\n`
+    if (cold.length) s += `Cold drinks: ${fmt(cold)}\n`
+    if (options.length) s += `Extras: ${options.map(o => o.name).join(", ")}\n`
+    s += `If a customer asks for ANYTHING not on this list (tea, smoothie, juice, water, soda, Nespresso, plain "espresso", food, etc.), IMMEDIATELY and politely say it is not on our menu and offer what we DO have. Never claim to have an item that is not listed here, and never add a non-menu item to the order.`
+    return s
+  } catch {
+    return ""
+  }
+}
+
 const handleStart = async (client: ClientState, config: Partial<AgentConfig>) => {
   try {
     const finalConfig: AgentConfig = { ...DEFAULT_CONFIG, ...config }
@@ -1076,6 +1101,11 @@ const handleStart = async (client: ClientState, config: Partial<AgentConfig>) =>
 
     agent.setupWDK(wdkContext, wdkManager)
     client.agent = agent
+
+    // Inject the REAL menu (fetched live, never hardcoded) into the agent's system prompt so it
+    // knows exactly what exists and refuses off-menu items (tea, Nespresso...) on the FIRST turn
+    // instead of pretending to have them. A menu edit is picked up on the next server start.
+    try { agent.setMenu(await fetchMenuText(finalConfig.coffeeShopApiUrl)) } catch { /* shop API down -> agent still works via tool validation */ }
 
     // Set up QR code callback to send to UI
     setQRCodeCallback((orderData, imageDataUrl) => {
@@ -1327,6 +1357,15 @@ const handleReset = async (client: ClientState) => {
 
   // Reset the agent (state, messages, session ID)
   client.agent.reset()
+
+  // Reset the auto-detected language so a NEW chat re-detects from scratch. Otherwise a previous
+  // French chat leaves the next chat locked to French (Thomas: spoke English after "New Chat",
+  // got French). Back to the default; detection re-locks on the new chat's first confident utterance.
+  client.langLocked = false
+  client.ttsPreload = null
+  if (client.config) client.config.language = "en" as Lang
+  client.language = "en" as Lang
+  client.agent.setResponseLanguage?.("en" as any)
 
   sendMessage(client.ws, {
     type: "agent_reset",
